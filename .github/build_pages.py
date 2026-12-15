@@ -24,11 +24,30 @@ html=(OUT/'index.html').read_text()
 for before,after in [('https://bs.onechart.top/','https://calc.onechartlab.com/'),
                      ('https://simu.onechart.top/','https://simu.onechartlab.com/'),
                      ('https://onechart.top/','https://onechartlab.com/')]:html=html.replace(before,after)
-# Only host configuration is injected; financial logic and local storage keys stay intact.
-if html.count('<head>')!=1:raise ValueError('Unexpected document head')
-html=html.replace('<head>','<head>\n    <script src="./domain-config.js"></script>',1)
+# Keep the stand-alone files for old clients and the offline app shell. The
+# HTML can paint the complete theme before any subresource has arrived.
+domain_config = """'use strict';
+if (location.hostname === 'calc.onechartlab.com' || location.hostname === 'simu.onechartlab.com') {
+  window.__ONECHART_KELLY_COOKIE_DOMAIN__ = '.onechartlab.com';
+}
+"""
+(OUT/'domain-config.js').write_text(domain_config)
+if html.count('<head>') != 1:
+    raise ValueError('Unexpected document head')
+html = html.replace('<head>', '<head>\n    <script>\n' + domain_config + '</script>', 1)
+for name in FILES:
+    if not name.endswith('.css'):
+        continue
+    link = f'<link rel="stylesheet" href="./{name}">'
+    if html.count(link) != 1:
+        raise ValueError('Review stylesheet placement: ' + name)
+    css = (OUT/name).read_text()
+    # Relative URLs would resolve against the page. Review any such addition
+    # before inlining a new stylesheet, and never interpolate a closing tag.
+    if re.search(r'</style|@import|@charset|url\s*\(', css, re.I):
+        raise ValueError('Stylesheet requires an external base or escaping: ' + name)
+    html = html.replace(link, '<style>\n' + css + '\n</style>', 1)
 (OUT/'index.html').write_text(html)
-(OUT/'domain-config.js').write_text("'use strict';\nif (location.hostname === 'calc.onechartlab.com' || location.hostname === 'simu.onechartlab.com') {\n  window.__ONECHART_KELLY_COOKIE_DOMAIN__ = '.onechartlab.com';\n}\n")
 sw=(OUT/'sw.js').read_text()
 if sw.count("const CACHE_NAME = 'position-calc-v10-share-20261020';")!=1 or sw.count('const APP_SHELL_URLS = [')!=1:raise ValueError('Review the source PWA cache before publishing')
 sw=sw.replace("const CACHE_NAME = 'position-calc-v10-share-20261020';","const CACHE_NAME = 'one-calc-com-"+revision[:12]+"';",1)
